@@ -40,26 +40,26 @@ class QuotationPageTest extends TestCase
     public function test_the_package_shows_its_full_price_and_no_discount_controls_to_customers(): void
     {
         $this->get('/quotation?package=ac-villa')->assertInertia(fn (Assert $page) => $page
-            ->where('package.price', 6000)->where('package.max_percent', 25)
+            ->where('package.price', 5499)->where('package.units', 15)->where('package.extra_unit_price', 199)->where('package.max_percent', 18)
             ->where('package.discount', null)->where('package.can_discount', false));
     }
 
     public function test_one_package_with_a_setup_fee_and_the_client_named_only_on_their_link(): void
     {
         $this->get('/quotation?package=ac-villa')->assertInertia(fn (Assert $page) => $page
-            ->where('package.setup_fee', 12000)->where('package.price', 6000)
+            ->where('package.setup_fee', 10000)->where('package.price', 5499)
             ->where('package.client', ['name' => 'Ech Carido Che', 'business' => 'AC Villa & Private Resort']));
         // The public pricing page shows the same package to any prospect, without the client's name.
         $this->get('/quotation')->assertInertia(fn (Assert $page) => $page
-            ->where('package.setup_fee', 12000)->where('package.price', 6000)->where('package.client', null));
+            ->where('package.setup_fee', 10000)->where('package.price', 5499)->where('package.client', null));
     }
 
     public function test_the_quotation_carries_its_number_dates_and_author(): void
     {
         $this->get('/quotation?package=ac-villa')->assertInertia(fn (Assert $page) => $page
-            ->where('package.document.number', 'EAJ-2026-011')
-            ->where('package.document.issued', 'November 20, 2026')
-            ->where('package.document.valid_until', 'December 20, 2026')
+            ->where('package.document.number', 'EAJ-2026-012')
+            ->where('package.document.issued', 'November 29, 2026')
+            ->where('package.document.valid_until', 'December 29, 2026')
             ->where('package.document.prepared_by', 'Edwin Abril Jr'));
     }
 
@@ -76,7 +76,7 @@ class QuotationPageTest extends TestCase
         $this->assertStringContainsString('/quotation?', $link);
         $this->get($link)->assertInertia(fn (Assert $page) => $page
             ->where('package.discount.percent', 10)
-            ->where('package.discount.amount', 600)
+            ->where('package.discount.amount', 550)
             ->where('package.discount.label', 'Launch discount')
             ->where('package.discount.valid_until', now()->addDays(14)->format('F j, Y'))
             ->where('package.can_discount', false));
@@ -107,8 +107,8 @@ class QuotationPageTest extends TestCase
 
     public function test_a_discount_cannot_go_below_the_price_floor(): void
     {
-        // A ₱4,500 floor on ₱6,000 is 25%.
-        $this->actingAs($this->owner())->post('/quotation/discount', ['percent' => 30, 'days' => 14])->assertSessionHasErrors('percent');
+        // A ₱4,500 floor on ₱5,499 is 18%.
+        $this->actingAs($this->owner())->post('/quotation/discount', ['percent' => 19, 'days' => 14])->assertSessionHasErrors('percent');
     }
 
     public function test_zero_percent_goes_back_to_the_plain_quotation(): void

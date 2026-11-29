@@ -21,6 +21,8 @@ type QuotationDocument = {
 type PackageOffer = {
   price: number;
   setup_fee: number;
+  units: number;
+  extra_unit_price: number;
   max_percent: number;
   discount: PackageDiscount | null;
   client: { name: string; business: string } | null;
@@ -28,7 +30,15 @@ type PackageOffer = {
   can_discount?: boolean;
 };
 
-const FALLBACK_OFFER: PackageOffer = { price: 6000, setup_fee: 12000, max_percent: 0, discount: null, client: null };
+const FALLBACK_OFFER: PackageOffer = {
+  price: 5499,
+  setup_fee: 10000,
+  units: 15,
+  extra_unit_price: 199,
+  max_percent: 0,
+  discount: null,
+  client: null,
+};
 const OFFER_DAYS = [7, 14, 30, 60] as const;
 const SHEETS = 3;
 
@@ -37,124 +47,153 @@ const peso = (amount: number) => `₱${amount.toLocaleString('en-PH')}`;
 const BENEFITS = [
   {
     title: 'Prevent double bookings',
-    body: 'Every reservation, including the whole-resort package, goes through one availability check. A taken slot refuses a second booking, even if two people try at once.',
+    body: 'Rooms, halls and the whole-resort package share one availability check. Once a date is taken, a second booking is refused, even if two people try at once.',
   },
   {
-    title: 'Take reservations online',
-    body: 'Guests see open dates on your website and send a request. They upload the downpayment receipt and you confirm it in one place, without chasing chats.',
+    title: 'Take bookings on your own website',
+    body: 'Guests see open dates, choose rooms or a hall and send a request. They upload the downpayment receipt and you confirm it in one place.',
   },
   {
-    title: 'Run the front desk and your team',
-    body: 'Sell food, drinks and extras and charge them to the booking. Staff get their own login for cleaning tasks and attendance.',
+    title: 'Run the resort from check-in to check-out',
+    body: 'Check guests in and out, charge store items to their room and assign cleaning. Staff use their own logins, with checklists and photos.',
   },
   {
     title: 'Know where your money is',
-    body: 'See what guests owe, what you received and what you spent, with occupancy and income reports ready to open.',
+    body: 'Track what guests owe, what you received and what you spent, with income and occupancy reports ready to open.',
   },
 ];
 
+/** Only what the system does today; the same list as the PDF sent to the client. */
 const MODULE_GROUPS: { title: string; items: string[] }[] = [
   {
-    title: 'Website and online booking',
+    title: 'Resort website',
     items: [
-      'Your own resort website with photos, rates and details',
-      'Live availability for every room, house and the function hall',
-      'Reservation requests for one or several facilities at once',
-      'Guest accounts, with “My bookings” to follow each request',
+      'Your own site for rooms, events, amenities and gallery',
+      'Edit text, photos, branding and contact details yourself',
+      'Guest reviews, shown only after you approve them',
+      'Hosting and your own domain',
+    ],
+  },
+  {
+    title: 'Online booking for guests',
+    items: [
+      'Overnight stays, events and the whole-resort package',
+      'Several rooms and halls in one request',
+      'Taken dates and the total price shown before sending',
+      'Google sign-in and a My Bookings page',
     ],
   },
   {
     title: 'Reservations and calendar',
     items: [
-      'Calendar of every unit by date, also on a phone',
-      'Double-booking protection for each unit and the whole resort',
-      'Holds that expire on their own, and walk-in bookings',
-      'Stay extensions and date blocks, rechecked against availability',
+      'Schedule, unit board and month views of every unit',
+      'Requests and unpaid holds that expire on their own',
+      'Walk-in, phone and group bookings, by source',
+      'Stay extensions, rechecked against availability',
+      'Block a unit’s dates for repairs or owner use',
     ],
   },
   {
-    title: 'Payments',
+    title: 'Check-in to check-out',
     items: [
-      'Downpayment receipts uploaded by guests, reviewed by you',
-      'Every payment and balance recorded per booking',
-      'Online checkout through your own PayMongo account',
+      'Today’s arrivals, departures and balances at a glance',
+      'Check-in refused while the last guest is still in the unit',
+      'Room charges must be settled before check-out',
+      'Warning when a guest leaves with an unpaid balance',
+      'Daily front-desk report as PDF or CSV',
     ],
   },
   {
-    title: 'Pricing and promos',
+    title: 'Payments and downpayments',
     items: [
-      'Weekday and weekend rates per unit',
-      'Holiday and peak-season rates with minimum stays',
-      'Promo codes, add-ons and extra-guest fees',
+      'Downpayment you set, adjustable per booking',
+      'GCash, Maya and bank transfer, with your QR code',
+      'Guests upload receipts; you approve or reject them',
+      'Cash and partial payments recorded per booking',
     ],
   },
   {
-    title: 'Front desk point of sale',
+    title: 'Rates, promos and add-ons',
     items: [
-      'Items and stock for food, drinks and extras',
-      'Charges added to a booking and settled at check-out',
-      'Daily sales records',
+      'Weekday and weekend rates for each unit',
+      'Holiday and peak-season rates with minimum nights',
+      'Promo codes, and weekly or monthly stay discounts',
+      'Add-ons, extra-guest fees and cleaning fees',
     ],
   },
   {
-    title: 'Guest messages',
+    title: 'Point of sale',
     items: [
-      'Automatic confirmation, payment and reminder emails',
+      'Sell food, drinks and extras, with printed receipts',
+      'Charge purchases to a checked-in guest’s room',
+      'Stock tracking with low-stock alerts',
+      'Daily sales totals by payment method',
+    ],
+  },
+  {
+    title: 'Cleaning and staff tasks',
+    items: [
+      'A cleaning task for every check-out',
+      'Assign staff, or add other tasks with a due time',
+      'Checklists and finished-room photos',
+      'Staff clock in and out, with attendance review',
+    ],
+  },
+  {
+    title: 'Guest emails',
+    items: [
+      'Request, payment, confirmation and reminder emails',
       'Your own wording for every message',
       'Failed emails retried automatically',
     ],
   },
   {
-    title: 'Staff and operations',
+    title: 'Reports and expenses',
     items: [
-      'Cleaning tasks assigned to staff, with progress and photos',
-      'Staff attendance with manager review',
-      'Each staff member sees only their own workspace',
+      'Income, expenses and net, with a monthly target',
+      'Occupancy, average rate and earnings per unit',
+      'Booking source report, and bookings export to CSV',
     ],
   },
   {
-    title: 'Reports and records',
+    title: 'Customers',
     items: [
-      'Today’s arrivals, requests and money at a glance',
-      'Occupancy, income, booking source and expense reports',
-      'Customer history, reviews and a log of important actions',
+      'Guest records with booking history',
+      'Contact details saved from every booking',
+      'Block a guest from booking again',
     ],
   },
-];
-
-const NOT_INCLUDED = [
-  'Fees charged by payment providers (PayMongo, GCash, banks) on each payment, paid directly to them with no markup from EAJ.',
-  'Devices, receipt printers, cameras and internet connection.',
-  'SMS or Viber messaging, if wanted later.',
-  'Premium domain names other than a standard .com, at the price difference only.',
+  {
+    title: 'Team, security and data',
+    items: ['Owner, manager and staff access levels', 'Log of important actions', 'Data backup you can download'],
+  },
 ];
 
 const GROWTH: { request: string; covers: string; cost: string; tone?: 'accent' }[] = [
   {
     request: 'Module customization',
-    covers: 'Adjustments to the features, workflows and layouts of any module in this quotation.',
+    covers: 'Adjustments to the features, workflows and layouts of any module included in this quotation',
     cost: 'No extra cost',
     tone: 'accent',
   },
   {
     request: 'Minor feature additions',
     covers:
-      'Small features outside this quotation, up to two development hours per month. Unused hours do not carry over.',
+      'Small features outside this quotation, limited to two development hours per month. Unused hours do not accumulate.',
     cost: 'Included allowance',
     tone: 'accent',
   },
   {
     request: 'Major new modules',
-    covers:
-      'Large modules that need significant development, priced separately and approved by you before work begins.',
+    covers: 'Large modules requiring significant development, priced separately and approved by you before work begins',
     cost: 'Separate quotation',
   },
 ];
 
 const STEPS = [
-  { title: 'Sign and pay', body: 'Sign this quotation and pay the one-time setup fee.' },
-  { title: 'Set up', body: 'We set up your domain, hosting, rooms, rates, emails and staff accounts.' },
-  { title: 'Train', body: 'We walk you and your staff through the system, on site or online.' },
+  { title: 'Sign and pay', body: 'Sign this quotation below and pay the one-time setup fee.' },
+  { title: 'Set up', body: 'We set up your hosting, domain, rooms, halls, rates, emails and staff accounts.' },
+  { title: 'Train', body: 'We walk you and your staff through how to use the system.' },
   { title: 'Go live', body: 'Guests book on your website and your team runs the resort in the system.' },
 ];
 
@@ -168,7 +207,6 @@ export default function Quotation({
   const [copied, setCopied] = useState(false);
   const { discount, client, document: doc } = offer;
   const monthly = offer.price - (discount?.amount ?? 0);
-  const firstYear = offer.setup_fee + monthly * 12;
   const perDay = Math.round(monthly / 30);
   const recipient = client ? client.name : 'Prospective client';
 
@@ -184,13 +222,15 @@ export default function Quotation({
 
   const terms = [
     'All prices are in Philippine pesos.',
-    `The ${peso(offer.setup_fee)} setup fee is paid once, in full, on signing. It covers setup, the domain’s first year, training and launch. If EAJ does not launch your system, it is refunded in full.`,
-    `The ${peso(monthly)} monthly fee starts at go-live and covers hosting, daily backups, yearly domain renewal, guest emails, support, maintenance and security updates.`,
+    `The ${peso(offer.setup_fee)} setup fee is paid on signing and includes setup, hosting, the domain, and yearly renewal while subscribed.`,
+    `The ${peso(monthly)} monthly fee starts at go-live, covers up to ${offer.units} units, and adds ${peso(offer.extra_unit_price)} per additional unit per month.`,
+    'A unit is any room, house, hall or whole-resort package that guests can book.',
     'The monthly price is fixed for the first 12 months. Later changes require 30 days’ written notice.',
-    'The domain is registered in your name. Your data is yours: request a full export at any time, at no cost.',
-    'Support by chat, call or message, Monday to Saturday, 8 AM–6 PM, with a same-day response if the website or booking is down.',
-    'Either party may cancel with 30 days’ written notice.',
-    'Invoices are due within 7 days. Service is only paused, never deleted, after 30 days unpaid, with notice first.',
+    'Remote support, maintenance, security updates, and reasonable troubleshooting are included.',
+    'Guests pay the resort directly. Payments are verified by your staff; automatic online card or e-wallet charging is not included.',
+    'External-platform reservations are entered manually; automatic channel synchronization is not included.',
+    'Either party may cancel with 30 days’ written notice. The client may request a data export before termination.',
+    'Payments over 3 days late may suspend admin access and online booking until paid; the public website stays online and the data is kept.',
     ...(discount
       ? [
           `${discount.label}: ${discount.percent}% (${peso(discount.amount)}) off the monthly price${discount.valid_until ? `, when accepted by ${discount.valid_until}` : ''}.`,
@@ -206,7 +246,7 @@ export default function Quotation({
         <link rel="preconnect" href="https://fonts.gstatic.com" crossOrigin="" />
         <link
           rel="stylesheet"
-          href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Montserrat:wght@600;700;800&display=swap"
+          href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;500;600;700&family=Montserrat:wght@600;700;800&display=swap"
         />
       </Head>
 
@@ -215,7 +255,7 @@ export default function Quotation({
           <img src="/images/eaj/eaj-mark-light.png" alt="" width={400} height={242} />
           <span>
             <strong>{doc && client ? `Quotation ${doc.number}` : 'EAJ pricing'}</strong>
-            <small>{client ? client.business : 'All-inclusive package'}</small>
+            <small>{client ? client.business : 'Monthly package'}</small>
           </span>
         </div>
         <div className="eq-toolbar-actions">
@@ -282,12 +322,9 @@ export default function Quotation({
 
           <section className="eq-hero" aria-labelledby="eq-package-title">
             <div className="eq-hero-copy">
-              <p className="eq-eyebrow eq-eyebrow-light">All-inclusive package</p>
+              <p className="eq-eyebrow eq-eyebrow-light">Monthly package</p>
               <h2 id="eq-package-title">Resort Booking and Management System</h2>
-              <p>
-                One system to run the resort, from the first guest inquiry to the payment, the cleaned room and the
-                monthly report.
-              </p>
+              <p>One system to run your resort, from the guest’s online request to check-out and the monthly report.</p>
             </div>
             <div className="eq-hero-price">
               {discount && <s className="eq-hero-was">{peso(offer.price)}</s>}
@@ -302,9 +339,11 @@ export default function Quotation({
                   </em>
                 </p>
               )}
-              <p className="eq-hero-line">Every feature included. No commission per booking.</p>
               <p className="eq-hero-line">
-                <em>{peso(offer.setup_fee)}</em> one-time setup, with domain and hosting.
+                Up to {offer.units} units. <em>+{peso(offer.extra_unit_price)}</em> / month per additional unit.
+              </p>
+              <p className="eq-hero-line">
+                <em>{peso(offer.setup_fee)}</em> one-time setup fee, with hosting and domain.
               </p>
             </div>
           </section>
@@ -333,12 +372,12 @@ export default function Quotation({
                 <span>about what the monthly package costs per day</span>
               </div>
               <div>
-                <strong>Everything</strong>
-                <span>every feature on page 2, nothing to unlock later</span>
+                <strong>{offer.units} units</strong>
+                <span>included in the monthly price</span>
               </div>
               <div>
-                <strong>₱0</strong>
-                <span>commission or fee per booking</span>
+                <strong>Unlimited</strong>
+                <span>staff accounts, at no extra cost per person</span>
               </div>
             </div>
             <table className="eq-table">
@@ -350,10 +389,10 @@ export default function Quotation({
                 </tr>
               </thead>
               <tbody>
-                <CostRow item="One-time setup" details="Setup, first-year domain, training and launch support">
+                <CostRow item="One-time setup" details="Full system setup, with hosting and your own domain">
                   {peso(offer.setup_fee)} one time
                 </CostRow>
-                <CostRow item="System package" details="Every module on page 2, with hosting and daily backups">
+                <CostRow item="System package" details={`All modules on page 2, for up to ${offer.units} units`}>
                   {peso(offer.price)} / month
                 </CostRow>
                 {discount && (
@@ -365,33 +404,35 @@ export default function Quotation({
                     −{peso(discount.amount)} / month
                   </CostRow>
                 )}
+                <CostRow item="Yearly domain renewal" details="Paid by us, so you never have to renew it" tone="accent">
+                  Included
+                </CostRow>
                 <CostRow
-                  item="Domain (.com)"
-                  details="In your name. First year in the setup fee, renewed yearly in the monthly fee"
+                  item="Automatic branded emails"
+                  details="Sent to guests automatically, with your branding"
                   tone="accent"
                 >
                   Included
                 </CostRow>
-                <CostRow
-                  item="Emails, support and updates"
-                  details="Guest emails, help when you need it, fixes and security updates"
-                  tone="accent"
-                >
+                <CostRow item="Daily data backup" details="Your database saved every night" tone="accent">
                   Included
+                </CostRow>
+                <CostRow item="Additional units" details={`Only if you go beyond ${offer.units} units`}>
+                  +{peso(offer.extra_unit_price)} / unit / month
                 </CostRow>
               </tbody>
             </table>
           </section>
         </Sheet>
 
-        {/* ── Page 2: everything in the package, and what isn't ── */}
+        {/* ── Page 2: everything in the package ── */}
         <Sheet page={2} number={doc?.number} recipient={recipient}>
           <section aria-labelledby="eq-modules-title">
             <h2 id="eq-modules-title" className="eq-h2">
               Everything included in your package
             </h2>
             <p className="eq-lead">
-              Every module below comes with the monthly price, and all of them work on a phone as well as a computer.
+              Every module below comes with the monthly price, and works on a phone as well as a computer.
             </p>
             <div className="eq-modules">
               {MODULE_GROUPS.map(group => (
@@ -406,28 +447,17 @@ export default function Quotation({
               ))}
             </div>
           </section>
-
-          <section className="eq-block eq-excluded" aria-labelledby="eq-excluded-title">
-            <h2 id="eq-excluded-title" className="eq-h3">
-              Not included, so there are no surprises
-            </h2>
-            <ul>
-              {NOT_INCLUDED.map(item => (
-                <li key={item}>{item}</li>
-              ))}
-            </ul>
-          </section>
         </Sheet>
 
-        {/* ── Page 3: growth, getting started, payments, terms, signatures ── */}
+        {/* ── Page 3: growth, getting started, terms, signatures ── */}
         <Sheet page={3} number={doc?.number} recipient={recipient}>
           <section aria-labelledby="eq-growth-title">
             <h2 id="eq-growth-title" className="eq-h2">
               The system grows with your business
             </h2>
             <p className="eq-lead">
-              Your resort will change, and your system should change with it. Customizing what you already have costs
-              nothing extra.
+              Your business will change, and your system should change with it. Customizing what you have costs nothing
+              extra.
             </p>
             <table className="eq-table eq-table-growth">
               <thead>
@@ -460,24 +490,6 @@ export default function Quotation({
                 </li>
               ))}
             </ol>
-            <dl className="eq-schedule">
-              <div>
-                <dt>On signing</dt>
-                <dd>{peso(offer.setup_fee)}</dd>
-              </div>
-              <div>
-                <dt>At go-live (first month)</dt>
-                <dd>{peso(monthly)}</dd>
-              </div>
-              <div>
-                <dt>Each month after</dt>
-                <dd>{peso(monthly)}</dd>
-              </div>
-              <div className="eq-schedule-total">
-                <dt>First year in total</dt>
-                <dd>{peso(firstYear)}</dd>
-              </div>
-            </dl>
           </section>
 
           <section className="eq-block" aria-labelledby="eq-terms-title">
@@ -501,7 +513,7 @@ export default function Quotation({
             <div className="eq-signatures">
               <div>
                 <strong>{recipient}</strong>
-                <span>{client ? `${client.business} · Signature and date` : 'Client · Signature and date'}</span>
+                <span>Client · Signature and date</span>
               </div>
               <div>
                 <strong>{doc?.prepared_by ?? 'EAJ Web Development Services'}</strong>

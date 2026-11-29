@@ -652,7 +652,8 @@ class PublicController extends Controller
         $package = config('quotation.package');
 
         return Inertia::render('Public/Quotation', ['tenant' => $this->site($this->siteTenant($request)),
-            'package' => ['price' => $package['price'], 'setup_fee' => $package['setup_fee'], 'max_percent' => $this->maxDiscountPercent($package),
+            'package' => ['price' => $package['price'], 'setup_fee' => $package['setup_fee'],
+                'units' => $package['units'], 'extra_unit_price' => $package['extra_unit_price'], 'max_percent' => $this->maxDiscountPercent($package),
                 // Named only on the client's own link; the public pricing page is for any prospect.
                 'client' => $request->query('package') === $package['id'] ? ['name' => $package['client'], 'business' => $package['business']] : null,
                 'document' => $this->quotationDocument(),
