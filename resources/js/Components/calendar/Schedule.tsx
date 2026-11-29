@@ -53,7 +53,7 @@ export default function Schedule({
       .filter(b => b.check_in === d && match(b))
       .map(b => ({ kind: 'in', time: b.check_in_time, booking: b }));
     const outs: Event[] = bookings
-      .filter(b => b.check_out === d && match(b))
+      .filter(b => b.leaves_on === d && match(b))
       .map(b => ({ kind: 'out', time: b.check_out_time, booking: b }));
     const staying: Event[] = bookings
       .filter(b => inHouseOn(b, d) && b.check_in !== d && match(b))

@@ -44,6 +44,7 @@ class BookingPaymentWorkflowTest extends TestCase
         $this->post('/admin/bookings/'.$booking->id.'/payments', ['amount' => 1, 'method' => 'cash'])->assertStatus(422);
         $this->assertEquals(2, Payment::where('booking_id', $booking->id)->count());
 
+        $this->travelTo($booking->check_in->copy()->setTime(15, 0));
         $this->put('/admin/bookings/'.$booking->id.'/status', ['status' => 'CHECKED_IN'])->assertRedirect();
         $this->put('/admin/bookings/'.$booking->id.'/status', ['status' => 'CHECKED_OUT'])->assertRedirect();
         $this->put('/admin/bookings/'.$booking->id.'/status', ['status' => 'COMPLETED'])->assertRedirect();

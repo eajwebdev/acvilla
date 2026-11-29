@@ -37,7 +37,7 @@ class AcVillaSeeder extends Seeder
 
             $tenant = Tenant::updateOrCreate(['slug' => 'ac-villa'], [
                 'name' => 'AC Villa & Private Resort', 'business_name' => 'AC Villa & Private Resort',
-                'business_email' => env('ACVILLA_EMAIL'), 'business_phone' => env('ACVILLA_PHONE', '0927 493 1583'),
+                'business_email' => config('platform.site_email'), 'business_phone' => config('platform.site_phone'),
                 'business_address' => 'North Poblacion, Mabinay, Negros Oriental (beside NORSU)',
                 'primary_color' => '#0A2266', 'secondary_color' => '#0039D5',
                 'hero_headline' => 'Your Private Escape in Mabinay',
@@ -48,6 +48,8 @@ class AcVillaSeeder extends Seeder
             ]);
             $tenant->update(['settings' => [...$tenant->settings, 'reference_prefix' => 'ACV', 'service_fee_percent' => 0,
                 'check_in_time' => '14:00', 'check_out_time' => '12:00', 'request_hold_hours' => 48,
+                // Real guests book here: nobody may confirm a booking without paying.
+                'test_payments' => false,
                 // A 50% downpayment confirms the booking; the rest is paid on arrival.
                 'deposit_percent' => 50, 'balance_due_days' => 0, 'manual_payment_hours' => 48,
                 'amenities' => ['Private pool', 'Air conditioning', 'Wi-Fi', 'Hot shower', 'Private bathroom', 'Smart TV',

@@ -22,7 +22,7 @@ export default function TodayStrip({
 }) {
   const ins = bookings.filter(b => b.check_in === today).sort((a, b) => a.check_in_time.localeCompare(b.check_in_time));
   const outs = bookings
-    .filter(b => b.check_out === today)
+    .filter(b => b.leaves_on === today)
     .sort((a, b) => a.check_out_time.localeCompare(b.check_out_time));
   const arrived = ins.filter(b => ARRIVED.includes(b.status)).length;
   const left = outs.filter(b => LEFT.includes(b.status)).length;

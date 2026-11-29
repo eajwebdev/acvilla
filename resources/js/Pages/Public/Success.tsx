@@ -1,4 +1,4 @@
-import { Head, Link, router } from '@inertiajs/react';
+import { Head, Link, router, useForm } from '@inertiajs/react';
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
 import {
   CalendarPlus,
@@ -14,6 +14,7 @@ import {
   PhoneCall,
   Printer,
   QrCode,
+  Star,
   X,
 } from 'lucide-react';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
@@ -36,6 +37,13 @@ type GroupItem = {
   total: number;
 };
 type Stage = 'requested' | 'due' | 'rejected' | 'reviewing' | 'confirmed' | 'completed' | 'closed';
+type StayReview = {
+  booking_id: number;
+  room: string | null;
+  rating: number | null;
+  comment: string | null;
+  approved: boolean;
+};
 type Downpayment = {
   stage: Stage;
   amount: number;
@@ -120,6 +128,79 @@ function AddToCalendar({ links }: { links: CalendarLinks }) {
   );
 }
 
+/** After the stay: the guest rates it once; the review shows on the site after the owner approves it. */
+function StayReviewCard({ review, named }: { review: StayReview; named: boolean }) {
+  const form = useForm({ booking_id: review.booking_id, rating: 5, comment: '' });
+  const [hover, setHover] = useState(0);
+  const title = named && review.room ? `How was ${review.room}?` : 'How was your stay?';
+  if (review.rating !== null)
+    return (
+      <section className="no-print mt-6 rounded-2xl border border-[var(--border)] p-4" aria-label="Your review">
+        <p className="font-semibold">{named && review.room ? `Your review of ${review.room}` : 'Your review'}</p>
+        <div className="mt-2 flex gap-1" role="img" aria-label={`${review.rating} out of 5 stars`}>
+          {[1, 2, 3, 4, 5].map(value => (
+            <Star
+              key={value}
+              size={18}
+              className={value <= review.rating! ? 'fill-amber-400 text-amber-400' : 'text-slate-200'}
+            />
+          ))}
+        </div>
+        {review.comment && <p className="mt-2 text-sm text-slate">{review.comment}</p>}
+        {!review.approved && (
+          <p className="mt-2 text-xs font-semibold text-slate">Thank you! It shows on the site once approved.</p>
+        )}
+      </section>
+    );
+  return (
+    <form
+      className="no-print mt-6 rounded-2xl border border-[var(--border)] p-4"
+      onSubmit={event => {
+        event.preventDefault();
+        form.post('/account/reviews', { preserveScroll: true });
+      }}
+    >
+      <p className="font-semibold">{title}</p>
+      <div className="mt-2 flex gap-1" role="radiogroup" aria-label="Rating" onMouseLeave={() => setHover(0)}>
+        {[1, 2, 3, 4, 5].map(value => (
+          <button
+            key={value}
+            type="button"
+            role="radio"
+            aria-checked={form.data.rating === value}
+            aria-label={`${value} star${value === 1 ? '' : 's'}`}
+            onMouseEnter={() => setHover(value)}
+            onClick={() => form.setData('rating', value)}
+          >
+            <Star
+              size={28}
+              className={value <= (hover || form.data.rating) ? 'fill-amber-400 text-amber-400' : 'text-slate-300'}
+            />
+          </button>
+        ))}
+      </div>
+      <label className="field mt-3">
+        Review (optional)
+        <textarea
+          maxLength={1000}
+          rows={3}
+          value={form.data.comment}
+          onChange={event => form.setData('comment', event.target.value)}
+          placeholder="Tell future guests what stood out."
+        />
+      </label>
+      {Object.values(form.errors).map((error, index) => (
+        <p key={index} className="field-error mt-1">
+          {error}
+        </p>
+      ))}
+      <button type="submit" disabled={form.processing} className="btn btn-pink mt-3">
+        Submit review
+      </button>
+    </form>
+  );
+}
+
 const HEAD: Record<Stage, { icon: typeof PhoneCall; kicker: string; title: string; tone: string }> = {
   requested: {
     icon: PhoneCall,
@@ -163,6 +244,7 @@ export default function Success({
   group = [],
   downpayment,
   calendar,
+  reviews = [],
 }: {
   booking: Booking;
   tenant: SiteTenant;
@@ -172,6 +254,7 @@ export default function Success({
   group?: GroupItem[];
   downpayment?: Downpayment;
   calendar?: CalendarLinks;
+  reviews?: StayReview[];
 }) {
   const [copied, setCopied] = useState(false);
   // Keep this booking in "My bookings" on this phone.
@@ -381,6 +464,10 @@ export default function Success({
                   and mention your reference.
                 </p>
               )}
+
+              {reviews.map(review => (
+                <StayReviewCard key={review.booking_id} review={review} named={reviews.length > 1} />
+              ))}
 
               <dl className="mt-6 grid gap-2 border-t border-[var(--border)] pt-5 text-sm">
                 <div className="flex justify-between">

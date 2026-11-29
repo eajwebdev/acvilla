@@ -106,6 +106,15 @@ class Booking extends Model
             : new Collection([$this]);
     }
 
+    /** Part of the downpayment came in: the guest gets the payment window again to send the rest, so the dates are not released under them. */
+    public function keepHeldForBalance(): void
+    {
+        $until = now()->addHours($this->tenant->setting('manual_payment_hours'));
+        if (in_array($this->status, ['PENDING', 'AWAITING_PAYMENT'], true) && $this->paidAmount() > 0 && ($this->expires_at === null || $this->expires_at->lt($until))) {
+            $this->update(['expires_at' => $until]);
+        }
+    }
+
     public function balanceDue(): float
     {
         return max(0, round((float) $this->total - $this->paidAmount(), 2));
@@ -144,13 +153,21 @@ class Booking extends Model
         return round((float) $this->posSales()->where('status', 'UNPAID')->sum('total'), 2);
     }
 
-    /** Arrival and departure times, falling back to the tenant's defaults. */
     /** A hall booking is an event: it runs on its day(s) rather than overnight. */
     public function isEvent(): bool
     {
         return $this->room?->kind === 'venue';
     }
 
+    /** The day the guest really leaves: the check-out day of a stay, the last day of an event (its check_out is the day after). */
+    public function leavesOn(): CarbonImmutable
+    {
+        $out = CarbonImmutable::parse($this->check_out->toDateString());
+
+        return $this->isEvent() ? $out->subDay() : $out;
+    }
+
+    /** Arrival and departure times, falling back to the tenant's defaults. */
     public function times(?array $settings = null): array
     {
         $settings ??= $this->tenant->settings;
@@ -169,9 +186,8 @@ class Booking extends Model
     public function period(?array $settings = null): array
     {
         [$in, $out] = array_map(fn (string $time) => substr($time, 0, 5), $this->times($settings));
-        $last = $this->isEvent() ? $this->check_out->copy()->subDay() : $this->check_out;
 
-        return [CarbonImmutable::parse($this->check_in->toDateString().' '.$in), CarbonImmutable::parse($last->toDateString().' '.$out)];
+        return [CarbonImmutable::parse($this->check_in->toDateString().' '.$in), CarbonImmutable::parse($this->leavesOn()->toDateString().' '.$out)];
     }
 
     public function promoCode(): BelongsTo

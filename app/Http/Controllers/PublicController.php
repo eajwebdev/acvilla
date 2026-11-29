@@ -531,7 +531,8 @@ class PublicController extends Controller
         $checkoutUnavailable = ! in_array($booking->status, ['PENDING', 'AWAITING_PAYMENT'], true)
             || ! $booking->expires_at?->isFuture() || ! $booking->tenant->acceptsBookings();
 
-        return Inertia::render('Public/Checkout', ['booking' => $booking, 'tenant' => $this->site($booking->property->tenant),
+        // Notes are the front desk's own and never reach the guest's page.
+        return Inertia::render('Public/Checkout', ['booking' => $booking->makeHidden('notes'), 'tenant' => $this->site($booking->property->tenant),
             'paymentOptions' => $checkoutUnavailable ? [] : $payments->options($booking->property->tenant),
             'amountDueNow' => $booking->amountDueNow(), 'checkoutUnavailable' => $checkoutUnavailable]);
     }
@@ -566,7 +567,6 @@ class PublicController extends Controller
         return redirect()->route('booking.success', $booking->reference);
     }
 
-    /** The guest's booking page: where the request stands, and the downpayment step once the owner approves the dates. */
     /** A fingerprint of the booking (and the facilities booked with it) that the guest's open page polls to update itself. */
     public function live(Request $request, string $reference)
     {
@@ -594,6 +594,15 @@ class PublicController extends Controller
         ]);
     }
 
+    /** The completed stays on this booking the signed-in guest can review, with the review once it is written. */
+    private function reviews(?User $user, Collection $group): Collection
+    {
+        return $group->filter(fn (Booking $b) => $user?->role === 'GUEST' && $b->user_id === $user->id && $b->status === 'COMPLETED')
+            ->load('review')->map(fn (Booking $b) => ['booking_id' => $b->id, 'room' => $b->room?->name, 'rating' => $b->review?->rating,
+                'comment' => $b->review?->comment, 'approved' => (bool) $b->review?->approved])->values()->toBase();
+    }
+
+    /** The guest's booking page: where the request stands, and the downpayment step once the owner approves the dates. */
     public function success(Request $request, string $reference, PaymentService $payments)
     {
         $booking = Booking::with('property.tenant', 'room', 'payments')->where('reference', $reference)->firstOrFail();
@@ -605,10 +614,11 @@ class PublicController extends Controller
         $awaiting = $live->contains(fn (Booking $b) => $b->status === 'AWAITING_PAYMENT' && ! $b->holdLapsed());
         $downpayment = $live->sum(fn (Booking $b) => $b->status === 'AWAITING_PAYMENT' ? $b->amountDueNow() : 0);
 
-        return Inertia::render('Public/Success', ['booking' => $booking->makeHidden('payments'), 'tenant' => $this->site($booking->property->tenant),
+        return Inertia::render('Public/Success', ['booking' => $booking->makeHidden(['payments', 'notes']), 'tenant' => $this->site($booking->property->tenant),
             'calendar' => app(BookingCalendar::class)->links($booking),
             'pendingPayment' => $pending ? [...$pending->only('method', 'amount', 'payer_reference'),
                 'option' => collect($payments->options($booking->tenant))->firstWhere('method', $pending->method)] : null,
+            'reviews' => $this->reviews($request->user(), $group),
             'amountPaid' => $booking->paidAmount(), 'balanceDue' => $booking->balanceDue(),
             'group' => $group->map(fn (Booking $b) => [...$b->only('id', 'reference', 'guests', 'status', 'payment_status'),
                 'check_in' => $b->check_in->toDateString(), 'check_out' => $b->check_out->toDateString(),

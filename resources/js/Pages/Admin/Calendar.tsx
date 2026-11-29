@@ -358,7 +358,7 @@ function MonthView({
                 .filter(b => b.check_in === d)
                 .sort((a, b) => a.check_in_time.localeCompare(b.check_in_time)),
               leaving: bookings
-                .filter(b => b.check_out === d)
+                .filter(b => b.leaves_on === d)
                 .sort((a, b) => a.check_out_time.localeCompare(b.check_out_time)),
               blocks,
               vacant,

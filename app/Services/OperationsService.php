@@ -23,12 +23,14 @@ class OperationsService
     /** Bookings touching the day that are not cancelled, expired or lapsed holds. */
     public function bookingsAround(int $tenantId, CarbonImmutable $from, CarbonImmutable $to): Collection
     {
-        return Booking::with('room:id,name,property_id', 'property:id,name')
+        return Booking::with('room:id,name,property_id,kind', 'property:id,name')
             ->withSum(['payments as paid_amount' => fn ($q) => $q->where('status', 'PAID')], 'amount')
             ->withSum(['posSales as open_charges' => fn ($q) => $q->where('status', 'UNPAID')], 'total')
             ->where('tenant_id', $tenantId)->whereIn('status', self::ACTIVE)
             ->whereDate('check_in', '<=', $to->toDateString())->whereDate('check_out', '>=', $from->toDateString())
-            ->where(fn ($q) => $q->whereNotIn('status', ['PENDING', 'AWAITING_PAYMENT'])->orWhereNull('expires_at')->orWhere('expires_at', '>', now()))
+            ->where(fn ($q) => $q->whereNotIn('status', ['PENDING', 'AWAITING_PAYMENT'])->orWhereNull('expires_at')->orWhere('expires_at', '>', now())
+                // A receipt waiting to be checked keeps the dates held, so the booking stays on the calendar too.
+                ->orWhereHas('payments', fn ($p) => $p->where('status', 'PENDING')))
             ->orderBy('check_in')->get();
     }
 
@@ -52,7 +54,7 @@ class OperationsService
         $bookings = $this->bookingsAround($tenantId, $from, $to);
         $within = fn ($date) => $date->toDateString() >= $first && $date->toDateString() <= $last;
         $arrivals = $bookings->filter(fn (Booking $b) => $within($b->check_in) && $b->status !== 'NO_SHOW');
-        $departures = $bookings->filter(fn (Booking $b) => $within($b->check_out));
+        $departures = $bookings->filter(fn (Booking $b) => $within($b->leavesOn()));
         $staying = $bookings->filter(fn (Booking $b) => $b->check_in->toDateString() <= $last && $b->check_out->toDateString() > $first);
         $inventory = $this->inventory($tenantId);
         // Units occupied each night of the range, capped at what exists.
@@ -110,6 +112,8 @@ class OperationsService
         return ['id' => $b->id, 'reference' => $b->reference, 'guest_name' => $b->guest_name, 'guest_phone' => $b->guest_phone,
             'unit' => $b->room?->name, 'property' => $b->property?->name, 'room_id' => $b->room_id, 'guests' => $b->guests,
             'check_in' => $b->check_in->toDateString(), 'check_out' => $b->check_out->toDateString(),
+            // An event ends on its last day, not on the day after that its check_out holds.
+            'event' => $b->isEvent(), 'leaves_on' => $b->leavesOn()->toDateString(),
             'time' => $kind === 'arrival' ? $in : $out, 'check_in_time' => $in, 'check_out_time' => $out,
             'nights' => (int) $b->check_in->diffInDays($b->check_out), 'status' => $b->status, 'payment_status' => $b->payment_status,
             'source' => $b->source ?? 'direct', 'total' => (float) $b->total, 'paid' => round((float) ($b->paid_amount ?? 0), 2),

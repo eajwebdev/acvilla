@@ -131,6 +131,7 @@ class PaymentsAndMessagesTest extends TestCase
             && $mail->body === 'Suite from 2:00 PM. Call +63 2 8000.' && $mail->hasTo('ana@example.com'));
 
         $admin = $this->user($room);
+        $this->travelTo($booking->check_in->copy()->setTime(15, 0));
         $this->actingAs($admin)->put("/admin/bookings/{$booking->id}/status", ['status' => 'CHECKED_IN']);
         $this->actingAs($admin)->put("/admin/bookings/{$booking->id}/status", ['status' => 'CHECKED_OUT']);
         $this->assertSame(1, $this->sent('Thank you for staying'));

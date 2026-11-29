@@ -21,7 +21,7 @@ class ProductionCheck extends Command
     protected $description = 'Check that this server is safe to run the live site';
 
     /** Passwords that were only ever meant for local machines and demos. */
-    private const KNOWN_PASSWORDS = ['password', 'secret', 'Password123!', '12345678', 'superadmin@123', 'Admin@123', 'staff@123'];
+    private const KNOWN_PASSWORDS = ['password', 'secret', 'Password123!', '12345678', 'superadmin@123', 'Admin@123', 'staff@123', 'guest@123'];
 
     private int $failed = 0;
 
@@ -54,8 +54,9 @@ class ProductionCheck extends Command
             $this->check($site && User::where('tenant_id', $site->id)->where('role', 'ADMIN')->whereNull('deactivated_at')->exists(), 'An owner account exists', 'Run php artisan db:seed --class=AcVillaSeeder --force.');
             $demo = User::where('email', 'like', '%@example.com')->whereIn('role', [...User::TEAM_ROLES, 'SUPERADMIN'])->pluck('email');
             $this->check($demo->isEmpty(), 'No demo staff accounts', 'Remove the demo accounts: '.$demo->implode(', '));
-            $weak = User::whereIn('role', [...User::TEAM_ROLES, 'SUPERADMIN'])->get()->filter(fn (User $u) => collect(self::KNOWN_PASSWORDS)->contains(fn ($p) => Hash::check($p, $u->password)));
-            $this->check($weak->isEmpty(), 'No staff account uses a known test password', 'Change the password of: '.$weak->pluck('email')->implode(', '));
+            // Every staff account, plus the guest sign-in the seeder makes; real guests' passwords are not tried one by one.
+            $weak = User::where(fn ($q) => $q->whereIn('role', [...User::TEAM_ROLES, 'SUPERADMIN'])->orWhere('username', 'guest'))->get()->filter(fn (User $u) => collect(self::KNOWN_PASSWORDS)->contains(fn ($p) => Hash::check($p, $u->password)));
+            $this->check($weak->isEmpty(), 'No account uses a known test password', 'Change the password of: '.$weak->pluck('email')->implode(', '));
         } catch (\Throwable $e) {
             $this->check(false, 'Database connection works', 'Check DB_HOST, DB_DATABASE, DB_USERNAME, DB_PASSWORD ('.$e->getMessage().').');
         }

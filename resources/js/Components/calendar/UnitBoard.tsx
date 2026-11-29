@@ -135,7 +135,7 @@ export default function UnitBoard({
                         key={s.id}
                         type="button"
                         onClick={() => onOpen(s.id)}
-                        title={`${s.guest_name} · ${s.unit}\n${fmtDay(s.check_in)} ${fmtTime(s.check_in_time)} → ${fmtDay(s.check_out)} ${fmtTime(s.check_out_time)}\n${s.guests} guests · ${s.status.replaceAll('_', ' ').toLowerCase()}`}
+                        title={`${s.guest_name} · ${s.unit}\n${fmtDay(s.check_in)} ${fmtTime(s.check_in_time)} → ${fmtDay(s.leaves_on)} ${fmtTime(s.check_out_time)}\n${s.guests} guests · ${s.status.replaceAll('_', ' ').toLowerCase()}`}
                         className={`absolute flex h-[28px] items-center gap-1.5 overflow-hidden px-2 text-left text-[11.5px] font-bold shadow-sm transition hover:ring-2 hover:ring-blue-300 hover:brightness-110 ${barTone(s.status)} ${s.check_in < from ? 'rounded-r-md' : s.check_out > to ? 'rounded-l-md' : 'rounded-md'}`}
                         style={{ left: left + 1, width: Math.max(18, right - left - 2), top: 7 + lane * 34 }}
                       >

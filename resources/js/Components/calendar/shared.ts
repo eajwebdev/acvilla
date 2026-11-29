@@ -10,6 +10,9 @@ export type Row = {
   room_id: number;
   check_in: string;
   check_out: string;
+  /** The day the guest really leaves: an event ends on its last day, the day before its check_out. */
+  leaves_on: string;
+  event: boolean;
   check_in_time: string;
   check_out_time: string;
   status: string;

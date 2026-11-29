@@ -1,4 +1,4 @@
-import { Link, router } from '@inertiajs/react';
+import { Link, router, usePage } from '@inertiajs/react';
 import * as Dialog from '@radix-ui/react-dialog';
 import {
   BedDouble,
@@ -18,7 +18,7 @@ import {
 } from 'lucide-react';
 import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import { money } from '../types';
-import { exactMoney, fmtDay, fmtTime, getJson, SOURCE_GROUPS, SourceBadge, SOURCES, Status } from './ops';
+import { exactMoney, fmtDay, fmtTime, getJson, iso, SOURCE_GROUPS, SourceBadge, SOURCES, Status } from './ops';
 
 type Detail = {
   booking: {
@@ -176,6 +176,7 @@ export default function BookingDrawer({ id, onClose }: { id: number | null; onCl
       onFinish: () => setBusy(false),
     });
   };
+  const today = usePage<{ serverToday?: string }>().props.serverToday ?? iso(new Date());
   const b = data?.booking;
   const due = data ? data.balance + data.open_charges : 0;
 
@@ -398,18 +399,36 @@ export default function BookingDrawer({ id, onClose }: { id: number | null; onCl
                       .map(next => {
                         const [label, tone] = (data.can_hold ? requestCopy[next] : undefined) ??
                           actionCopy[next] ?? [next, 'btn-light'];
-                        const blocked = next === 'CHECKED_OUT' && data.open_charges > 0;
+                        const early = (next === 'CHECKED_IN' || next === 'NO_SHOW') && b.check_in > today;
+                        const blocked = early || (next === 'CHECKED_OUT' && data.open_charges > 0);
+                        const owes = next === 'CHECKED_OUT' && data.balance > 0;
                         const danger = next === 'CANCELLED' || next === 'NO_SHOW';
                         return (
                           <button
                             key={next}
                             type="button"
                             disabled={busy || blocked}
-                            title={blocked ? 'Settle room charges first' : undefined}
+                            title={
+                              early
+                                ? `Available on the arrival date, ${fmtDay(b.check_in)}`
+                                : blocked
+                                  ? 'Settle room charges first'
+                                  : undefined
+                            }
                             className={`btn ${tone} ${danger ? '' : 'flex-1'}`}
                             onClick={() => {
                               if (danger && !confirm(`${label} for ${b.guest_name}?`)) return;
-                              send('put', `/admin/bookings/${b.id}/status`, { status: next });
+                              if (
+                                owes &&
+                                !confirm(
+                                  `${b.guest_name} still owes ${exactMoney(data.balance)}. Check out without collecting it?`,
+                                )
+                              )
+                                return;
+                              send('put', `/admin/bookings/${b.id}/status`, {
+                                status: next,
+                                ...(owes ? { with_balance: true } : {}),
+                              });
                             }}
                           >
                             {next === 'CHECKED_IN' && <LogIn size={15} />}
@@ -454,7 +473,7 @@ export default function BookingDrawer({ id, onClose }: { id: number | null; onCl
                     </dd>
                   </div>
                 </dl>
-                {data.balance > 0 && !['CANCELLED', 'EXPIRED', 'COMPLETED'].includes(b.status) && !data.expired && (
+                {data.balance > 0 && !['CANCELLED', 'EXPIRED', 'NO_SHOW'].includes(b.status) && !data.expired && (
                   <PaymentForm
                     balance={data.balance}
                     downpayment={Math.max(0, Number(b.deposit_amount ?? 0) - data.paid)}

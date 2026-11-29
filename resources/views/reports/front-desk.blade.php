@@ -14,7 +14,7 @@
     };
     $sections = [
         ['Arrivals', $day['arrivals'], 'check_in', 'Check-in'],
-        ['Departures', $day['departures'], 'check_out', 'Check-out'],
+        ['Departures', $day['departures'], 'leaves_on', 'Check-out'],
     ];
     $address = trim(implode(' · ', array_filter([$tenant->business_address, $tenant->business_phone])));
 @endphp

@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Models\AuditLog;
 use App\Models\Booking;
+use App\Models\CleaningTask;
 use App\Models\Customer;
 use App\Models\Payment;
 use App\Models\PosSale;
@@ -104,7 +105,8 @@ class AdminBookingController extends Controller
             'bookings' => $query->paginate(30)->withQueryString(),
             'filters' => $filters,
             'active' => Booking::where('tenant_id', $tenantId)->whereIn('status', ['PENDING', 'AWAITING_PAYMENT', 'PAID', 'CONFIRMED', 'CHECKED_IN'])
-                ->where(fn ($q) => $q->whereNotIn('status', ['PENDING', 'AWAITING_PAYMENT'])->orWhere('expires_at', '>', now()))->count(),
+                ->where(fn ($q) => $q->whereNotIn('status', ['PENDING', 'AWAITING_PAYMENT'])->orWhere('expires_at', '>', now())
+                    ->orWhereHas('payments', fn ($p) => $p->where('status', 'PENDING')))->count(),
             'sources' => Booking::SOURCES,
             'today' => $today,
             // Per-tab totals, so each tab says how much is behind it before it is clicked.
@@ -127,7 +129,7 @@ class AdminBookingController extends Controller
     {
         match ($tab) {
             'requests' => $query->where('source', 'website')->where('status', 'PENDING')->where('expires_at', '>', now()),
-            'verify' => $query->whereHas('payments', fn ($p) => $p->where('status', 'PENDING')),
+            'verify' => $query->whereHas('payments', fn ($p) => $p->where('status', 'PENDING'))->whereNotIn('status', ['CANCELLED', 'EXPIRED', 'NO_SHOW']),
             'unpaid' => $query->whereIn('payment_status', ['UNPAID', 'PARTIALLY_PAID', 'PENDING'])->whereNotIn('status', ['CANCELLED', 'EXPIRED', 'NO_SHOW']),
             'paid' => $query->where('payment_status', 'PAID'),
             'direct' => $query->whereIn('source', Booking::DIRECT_SOURCES),
@@ -283,19 +285,41 @@ class AdminBookingController extends Controller
     public function status(Request $request, Booking $booking)
     {
         abort_unless($booking->tenant_id === $request->user()->tenant_id, 404);
-        $data = $request->validate(['status' => 'required|in:AWAITING_PAYMENT,CONFIRMED,CHECKED_IN,CHECKED_OUT,COMPLETED,CANCELLED,NO_SHOW']);
+        $data = $request->validate(['status' => 'required|in:AWAITING_PAYMENT,CONFIRMED,CHECKED_IN,CHECKED_OUT,COMPLETED,CANCELLED,NO_SHOW',
+            // Sent once the front desk has seen that the guest leaves with something unpaid.
+            'with_balance' => 'nullable|boolean']);
         if ($data['status'] === 'AWAITING_PAYMENT') {
             return $this->approve($request, $booking);
         }
         $booking = DB::transaction(function () use ($request, $booking, $data) {
+            // One check-in at a time across the business, so two guests can never be checked into the same unit together.
+            Room::where('tenant_id', $booking->tenant_id)->orderBy('id')->lockForUpdate()->get();
             $booking = Booking::whereKey($booking->id)->lockForUpdate()->firstOrFail();
             abort_if($booking->holdLapsed(), 422);
             abort_unless(in_array($data['status'], self::TRANSITIONS[$booking->status] ?? [], true), 422);
             if ($data['status'] === 'CHECKED_OUT' && ($open = $booking->openCharges()) > 0) {
                 throw ValidationException::withMessages(['status' => 'Settle '.number_format($open, 2).' in room charges before checking out.']);
             }
+            if (in_array($data['status'], ['CHECKED_IN', 'NO_SHOW'], true) && $booking->check_in->toDateString() > today()->toDateString()) {
+                throw ValidationException::withMessages(['status' => "{$booking->guest_name} arrives on ".$booking->check_in->format('D, M j').'. '
+                    .($data['status'] === 'CHECKED_IN' ? 'Check them in on that day.' : 'They can be marked a no-show from that day.')]);
+            }
+            if ($data['status'] === 'CHECKED_IN' && ($still = $this->stillInUnit($booking))) {
+                throw ValidationException::withMessages(['status' => "{$still->guest_name} has not checked out of {$still->room->name} yet. Check them out first."]);
+            }
+            if ($data['status'] === 'CHECKED_OUT' && ($balance = $booking->balanceDue()) > 0) {
+                if (! $request->boolean('with_balance')) {
+                    throw ValidationException::withMessages(['status' => "{$booking->guest_name} still owes ".number_format($balance, 2).'. Record the payment, or confirm checking out with a balance.']);
+                }
+                $this->audit($request, $booking, 'booking.checked_out_with_balance');
+            }
             $declined = $data['status'] === 'CANCELLED' && in_array($booking->status, ['PENDING', 'AWAITING_PAYMENT'], true);
             $booking->update(['status' => $data['status'], 'expires_at' => null]);
+            // A receipt still waiting to be checked ends with the booking; its photo stays on the payment for a refund.
+            if (in_array($data['status'], ['CANCELLED', 'NO_SHOW'], true) && $booking->payments()->where('status', 'PENDING')->update(['status' => 'FAILED']) > 0) {
+                $booking->syncPaymentStatus();
+                $this->audit($request, $booking, 'payment.closed_with_booking');
+            }
             $this->audit($request, $booking, 'booking.status_changed');
             app(BookingNotifier::class)->record($booking, $declined ? 'declined' : strtolower($data['status']), $request->user());
 
@@ -306,6 +330,23 @@ class AdminBookingController extends Controller
             'CHECKED_IN' => $booking->guest_name.' checked in.', 'CHECKED_OUT' => $booking->guest_name.' checked out.',
             default => 'Booking updated.',
         });
+    }
+
+    /** A guest still checked in where this booking is about to check in: its own unit when full, the whole resort, or (for the whole resort) any unit. */
+    private function stillInUnit(Booking $booking): ?Booking
+    {
+        $room = $booking->room;
+        if (! $room) {
+            return null;
+        }
+        $inHouse = Booking::with('room:id,name,whole_property')->where('tenant_id', $booking->tenant_id)->where('property_id', $room->property_id)
+            ->where('status', 'CHECKED_IN')->whereKeyNot($booking->id)->orderBy('check_out')->get()->filter(fn (Booking $b) => $b->room !== null);
+        if ($room->whole_property) {
+            return $inHouse->first();
+        }
+        $same = $inHouse->where('room_id', $room->id);
+
+        return $inHouse->first(fn (Booking $b) => $b->room->whole_property) ?? ($same->count() >= max(1, $room->quantity) ? $same->first() : null);
     }
 
     /**
@@ -320,6 +361,9 @@ class AdminBookingController extends Controller
             $booking = Booking::with('room.property.tenant')->whereKey($booking->id)->lockForUpdate()->firstOrFail();
             abort_unless(in_array($booking->status, ['PENDING', 'AWAITING_PAYMENT', 'EXPIRED'], true), 422);
             $lapsed = $booking->status === 'EXPIRED' || ! $booking->expires_at?->isFuture();
+            if ($lapsed && $booking->check_in->toDateString() < today()->toDateString()) {
+                throw ValidationException::withMessages(['status' => 'Those dates have already passed. Make a new booking with other dates instead.']);
+            }
             if ($lapsed && (! $booking->room || ! $availability->available($booking->room, $booking->check_in->toDateString(), $booking->check_out->toDateString()))) {
                 throw ValidationException::withMessages(['status' => 'Those dates have been taken since this request lapsed. Offer the guest other dates or another unit.']);
             }
@@ -369,6 +413,8 @@ class AdminBookingController extends Controller
             }
             $booking->update(['check_out' => $data['check_out'], 'total' => round((float) $booking->total + $added, 2)]);
             $booking->syncPaymentStatus();
+            // The cleaning already planned for the old check-out moves with it.
+            CleaningTask::where('booking_id', $booking->id)->update(['date' => $booking->leavesOn()->toDateString(), 'status' => 'NOT_STARTED', 'checklist' => '[]', 'started_at' => null, 'completed_at' => null]);
             app(BookingNotifier::class)->record($booking, 'extended', $request->user(), ['amount' => $added, 'to' => CarbonImmutable::parse($data['check_out'])->format('M j')]);
             AuditLog::create(['actor_user_id' => $request->user()->id, 'tenant_id' => $booking->tenant_id, 'action' => 'booking.extended',
                 'entity_type' => 'Booking', 'entity_id' => $booking->id, 'ip_address' => $request->ip(),
@@ -386,18 +432,20 @@ class AdminBookingController extends Controller
         abort_unless($booking->tenant_id === $request->user()->tenant_id, 404);
         $data = $request->validate(['amount' => 'required|numeric|decimal:0,2|min:0.01', 'method' => 'required|in:cash,bank_transfer,gcash,maya',
             'payer_reference' => 'nullable|string|max:100']);
-        abort_unless(! in_array($booking->status, ['CANCELLED', 'EXPIRED', 'COMPLETED'], true), 422);
+        // A guest who left owing can still pay after the stay is closed.
+        abort_unless(! in_array($booking->status, ['CANCELLED', 'EXPIRED', 'NO_SHOW'], true), 422);
         abort_if($booking->holdLapsed(), 422);
         [$booking, $statusBefore] = DB::transaction(function () use ($request, $booking, $data) {
             $booking = Booking::whereKey($booking->id)->lockForUpdate()->firstOrFail();
             $statusBefore = $booking->status;
-            abort_unless(! in_array($booking->status, ['CANCELLED', 'EXPIRED', 'COMPLETED'], true), 422);
+            abort_unless(! in_array($booking->status, ['CANCELLED', 'EXPIRED', 'NO_SHOW'], true), 422);
             abort_if($booking->holdLapsed(), 422);
             abort_unless($booking->paidAmount() + (float) $data['amount'] <= (float) $booking->total + 0.001, 422);
             Payment::create(['tenant_id' => $booking->tenant_id, 'booking_id' => $booking->id,
                 'method' => $data['method'], 'provider' => 'manual', 'status' => 'PAID', 'amount' => $data['amount'],
                 'reference' => 'PAY-'.strtoupper(substr((string) Str::ulid(), -10)), 'payer_reference' => $data['payer_reference'] ?? null, 'paid_at' => now()]);
             $booking->syncPaymentStatus();
+            $booking->keepHeldForBalance();
             $this->audit($request, $booking, 'payment.recorded');
             app(BookingNotifier::class)->record($booking, 'payment_recorded', $request->user(), ['amount' => (float) $data['amount'], 'method' => $data['method']]);
 
@@ -434,10 +482,24 @@ class AdminBookingController extends Controller
             abort_if($batch->isEmpty(), 422);
             $amountFor = fn (Payment $p) => $batch->count() === 1 && isset($data['amount']) ? (float) $data['amount'] : (float) $p->amount;
 
-            return $batch->map(function (Payment $p) use ($request, $data, $amountFor) {
-                $booking = Booking::whereKey($p->booking_id)->lockForUpdate()->firstOrFail();
+            // A facility cancelled since the receipt was sent takes its share of the receipt with it; the others go on.
+            $bookings = Booking::withTrashed()->whereIn('id', $batch->pluck('booking_id'))->orderBy('id')->lockForUpdate()->get()->keyBy('id');
+            [$closed, $open] = $batch->partition(fn (Payment $p) => ! isset($bookings[$p->booking_id]) || $bookings[$p->booking_id]->trashed()
+                || in_array($bookings[$p->booking_id]->status, ['CANCELLED', 'EXPIRED', 'NO_SHOW'], true));
+            if ($data['decision'] === 'approve' && $open->isEmpty()) {
+                throw ValidationException::withMessages(['decision' => 'This booking is cancelled, so its receipt can only be rejected.']);
+            }
+            foreach ($closed as $p) {
+                $p->update(['status' => 'FAILED']);
+                if (isset($bookings[$p->booking_id])) {
+                    $bookings[$p->booking_id]->syncPaymentStatus();
+                    $this->audit($request, $bookings[$p->booking_id], 'payment.rejected');
+                }
+            }
+
+            return $open->values()->map(function (Payment $p) use ($request, $data, $amountFor, $bookings) {
+                $booking = $bookings[$p->booking_id];
                 $statusBefore = $booking->status;
-                abort_unless(! in_array($booking->status, ['CANCELLED', 'EXPIRED', 'COMPLETED'], true), 422);
                 if ($data['decision'] === 'approve') {
                     abort_unless($booking->paidAmount() + $amountFor($p) <= (float) $booking->total + 0.001, 422);
                     $p->update(['status' => 'PAID', 'amount' => $amountFor($p), 'paid_at' => now()]);
@@ -449,11 +511,15 @@ class AdminBookingController extends Controller
                     }
                 }
                 $booking->syncPaymentStatus();
+                $booking->keepHeldForBalance();
                 $this->audit($request, $booking, $data['decision'] === 'approve' ? 'payment.approved' : 'payment.rejected');
 
                 return [$booking, $statusBefore, (float) $p->amount];
             });
         });
+        if ($results->isEmpty()) {
+            return back()->with('success', 'Receipt closed.');
+        }
         $reviewed = $results->map(fn (array $pair) => $pair[0]);
         app(BookingNotifier::class)->record($reviewed, $data['decision'] === 'approve' ? 'payment_approved' : 'receipt_rejected', $request->user(),
             ['amount' => $results->sum(fn (array $row) => $row[2])]);

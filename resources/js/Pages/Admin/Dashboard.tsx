@@ -47,6 +47,7 @@ type Row = {
   reference: string;
   check_in: string;
   check_out: string;
+  leaves_on: string;
   guest_name: string;
   guest_phone: string | null;
   unit: string;
@@ -217,8 +218,15 @@ export default function Dashboard({
           ? DIRECT_SOURCES.includes(r.source)
           : r.source === filter),
   );
-  const act = (row: Row, status: string) =>
-    router.put(`/admin/bookings/${row.id}/status`, { status }, { preserveScroll: true });
+  const act = (row: Row, status: string) => {
+    const owes = status === 'CHECKED_OUT' ? row.balance - row.open_charges : 0;
+    if (owes > 0 && !confirm(`${row.guest_name} still owes ${money(owes)}. Check out without collecting it?`)) return;
+    router.put(
+      `/admin/bookings/${row.id}/status`,
+      { status, ...(owes > 0 ? { with_balance: true } : {}) },
+      { preserveScroll: true },
+    );
+  };
 
   const current = trend[trend.length - 1];
   const bookedTotal = trend.reduce((s, t) => s + t.booked, 0);
@@ -620,7 +628,7 @@ export default function Dashboard({
           ) : (
             <ul className="mt-3">
               {list.map(row => {
-                const canIn = tab === 'arrivals' && row.status === 'CONFIRMED';
+                const canIn = tab === 'arrivals' && row.status === 'CONFIRMED' && row.check_in <= today;
                 const canOut = tab === 'departures' && row.status === 'CHECKED_IN';
                 return (
                   <li
@@ -630,7 +638,7 @@ export default function Dashboard({
                     <span className="num w-16 shrink-0 text-xs font-semibold text-[var(--muted)]">
                       {isRange && (
                         <span className="block text-[var(--ink)]">
-                          {short(tab === 'arrivals' ? row.check_in : row.check_out)}
+                          {short(tab === 'arrivals' ? row.check_in : row.leaves_on)}
                         </span>
                       )}
                       {fmtTime(row.time)}

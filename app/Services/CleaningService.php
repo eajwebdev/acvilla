@@ -20,16 +20,20 @@ class CleaningService
     {
         $iso = $date->toDateString();
         $around = $this->operations->bookingsAround($tenantId, $date, $date);
-        $departures = $around->filter(fn (Booking $b) => $b->check_out->toDateString() === $iso);
+        $departures = $around->filter(fn (Booking $b) => $b->leavesOn()->toDateString() === $iso);
         foreach ($departures as $booking) {
-            CleaningTask::firstOrCreate(['booking_id' => $booking->id],
+            $task = CleaningTask::firstOrCreate(['booking_id' => $booking->id],
                 ['tenant_id' => $tenantId, 'room_id' => $booking->room_id, 'date' => $iso, 'checklist' => []]);
+            // The stay was extended after its task was made: the cleaning moves with the check-out and starts over.
+            if ($task->date->toDateString() !== $iso) {
+                $task->update(['date' => $iso, 'status' => 'NOT_STARTED', 'checklist' => [], 'started_at' => null, 'completed_at' => null]);
+            }
         }
         $arrivals = $around->filter(fn (Booking $b) => $b->check_in->toDateString() === $iso)->groupBy('room_id');
         $tasks = CleaningTask::with('room:id,name', 'cleaner:id,name', 'creator:id,name', 'booking', 'photos.uploader:id,name')->where('tenant_id', $tenantId)
             ->whereDate('date', $iso)->get()
             // A turnover whose booking was cancelled or moved no longer belongs to this day.
-            ->filter(fn (CleaningTask $t) => $t->isManual() || ! $t->booking || $departures->contains('id', $t->booking_id));
+            ->filter(fn (CleaningTask $t) => $t->isManual() || $t->booking_id === null || $departures->contains('id', $t->booking_id));
         $usedArrivals = [];
 
         return $tasks->map(function (CleaningTask $task) use ($settings, $arrivals, &$usedArrivals) {

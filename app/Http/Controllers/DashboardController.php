@@ -99,7 +99,7 @@ class DashboardController extends Controller
             fputcsv($out, ['Type', 'Date', 'Time', 'Guest', 'Contact', 'Unit', 'Guests', 'Nights', 'Source', 'Status', 'Total', 'Paid', 'Balance', 'Reference']);
             foreach (['arrivals' => 'Arrival', 'departures' => 'Departure'] as $key => $label) {
                 foreach ($day[$key] as $row) {
-                    fputcsv($out, array_map(fn ($v) => preg_match('/^[\s]*[=+\-@]/u', (string) $v) ? "'".$v : $v, [$label, $key === 'arrivals' ? $row['check_in'] : $row['check_out'],
+                    fputcsv($out, array_map(fn ($v) => preg_match('/^[\s]*[=+\-@]/u', (string) $v) ? "'".$v : $v, [$label, $key === 'arrivals' ? $row['check_in'] : $row['leaves_on'],
                         $row['time'], $row['guest_name'], $row['guest_phone'], $row['unit'], $row['guests'], $row['nights'], $row['source'], $row['status'],
                         $row['total'], $row['paid'], $row['balance'], $row['reference']]));
                 }
@@ -157,12 +157,13 @@ class DashboardController extends Controller
             $items[] = ['tone' => 'warn', 'title' => $payment->proof_path ? 'Check downpayment receipt' : 'Verify '.str_replace('_', ' ', $payment->method).' payment', 'booking_id' => $payment->booking_id,
                 'detail' => ($payment->booking?->guest_name ?? 'Guest').' sent '.number_format((float) $batch->sum('amount'), 2).($batch->count() > 1 ? " for {$batch->count()} facilities" : '')];
         }
-        $inHouse = Booking::with('room:id,name')->where('tenant_id', $tenantId)->where('status', 'CHECKED_IN')->whereDate('check_out', '<=', $iso)->get();
+        $inHouse = Booking::with('room:id,name,kind')->where('tenant_id', $tenantId)->where('status', 'CHECKED_IN')->whereDate('check_out', '<=', $date->addDay()->toDateString())->get()
+            ->filter(fn (Booking $b) => $b->leavesOn()->toDateString() <= $iso);
         foreach ($inHouse as $b) {
-            $dueOut = $b->check_out->toDateString() < $iso || ($isToday && $now > $b->times($settings)[1]);
+            $dueOut = $b->leavesOn()->toDateString() < $iso || ($isToday && $now > $b->times($settings)[1]);
             if ($dueOut) {
                 $items[] = ['tone' => 'danger', 'title' => 'Check-out overdue', 'booking_id' => $b->id,
-                    'detail' => "{$b->guest_name} · {$b->room?->name} was due out ".$b->check_out->format('M j').' '.$b->times($settings)[1]];
+                    'detail' => "{$b->guest_name} · {$b->room?->name} was due out ".$b->leavesOn()->format('M j').' '.$b->times($settings)[1]];
             }
         }
         $noShows = Booking::with('room:id,name')->where('tenant_id', $tenantId)->whereIn('status', ['CONFIRMED', 'PAID'])

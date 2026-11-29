@@ -142,8 +142,12 @@ class GuestMessenger
         // Before the guest has paid, the instructions are for the owner's first transfer channel (GCash when it's on).
         $channel = $pending?->method ?? collect(['gcash', 'maya', 'bank_transfer'])->first(fn ($m) => $settings['payment_methods'][$m]['enabled'] ?? false);
         $method = $channel ? ($settings['payment_methods'][$channel] ?? null) : null;
-        // Facilities booked together share one downpayment.
-        $group = $booking->siblings()->load('room');
+        // Facilities booked together share one downpayment. A facility that was declined is left out of the emails about
+        // the ones still on, and a cancellation is only about the ones that were cancelled.
+        $closed = fn (Booking $b) => in_array($b->status, ['CANCELLED', 'EXPIRED', 'NO_SHOW'], true);
+        $group = $booking->siblings()->load('room')->filter(fn (Booking $b) => $closed($b) === $closed($booking))->values();
+        // This booking's own hours: a hall runs on event hours, and guests can choose their times.
+        [$arrives, $leaves] = $booking->period($settings);
         $dueNow = $booking->status === 'AWAITING_PAYMENT' ? $group->where('status', 'AWAITING_PAYMENT')->sum(fn (Booking $b) => $b->amountDueNow()) : $booking->amountDueNow();
         // One receipt can cover every facility of the booking.
         $sent = $pending ? ($pending->batch ? (float) Payment::where('tenant_id', $booking->tenant_id)->where('batch', $pending->batch)->sum('amount') : (float) $pending->amount) : null;
@@ -154,8 +158,8 @@ class GuestMessenger
             'business_name' => $tenant->business_name, 'business_phone' => $tenant->business_phone ?? '', 'business_email' => $tenant->business_email ?? '',
             'property_name' => $booking->property->name,
             'property_address' => collect([$booking->property->address, $booking->property->city, $booking->property->province])->filter()->implode(', '),
-            'room_name' => $group->map(fn (Booking $b) => $b->room?->name)->filter()->implode(' + '), 'check_in' => $date($booking->check_in), 'check_out' => $date($booking->check_out),
-            'check_in_time' => self::time($settings['check_in_time']), 'check_out_time' => self::time($settings['check_out_time']),
+            'room_name' => $group->map(fn (Booking $b) => $b->room?->name)->filter()->implode(' + '), 'check_in' => $date($arrives), 'check_out' => $date($leaves),
+            'check_in_time' => self::time($arrives->format('H:i')), 'check_out_time' => self::time($leaves->format('H:i')),
             'nights' => (int) $booking->check_in->diffInDays($booking->check_out), 'guests' => $booking->guests,
             'total' => $money((float) $group->sum('total')), 'amount_paid' => $money($group->sum(fn (Booking $b) => $b->paidAmount())),
             'amount_due' => $money($sent ?? $dueNow),

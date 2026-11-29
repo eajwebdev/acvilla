@@ -84,6 +84,13 @@ class AdminCalendarController extends Controller
             // Same lock and same "holds the unit" rule as a booking, so a block and a booking can't land together.
             Room::where('tenant_id', $tenantId)->orderBy('id')->lockForUpdate()->get();
             $occupied = $availability->holding(Booking::where('room_id', $room->id), $data['starts_on'], $data['ends_on'])->count();
+            $wholeResort = $availability->holding(Booking::whereIn('room_id', Room::where('property_id', $room->property_id)->whereKeyNot($room->id)
+                ->when(! $room->whole_property, fn ($rooms) => $rooms->where('whole_property', true))->pluck('id')), $data['starts_on'], $data['ends_on'])->exists();
+            if ($wholeResort) {
+                throw ValidationException::withMessages(['starts_on' => $room->whole_property
+                    ? 'A unit of the resort is already booked for those dates. Move or cancel it first.'
+                    : 'The whole resort is booked for those dates, and that includes '.$room->name.'.']);
+            }
             if ($occupied >= $room->quantity) {
                 throw ValidationException::withMessages(['starts_on' => "{$room->name} already has a reservation for those dates. Move or cancel it first."]);
             }

@@ -4,6 +4,9 @@ return [
     // The one-click demo logins can never be on in production, even if DEMO=true is left in the .env by mistake.
     'demo_mode' => (bool) env('DEMO', false) && env('APP_ENV') !== 'production',
     'site_tenant' => env('SITE_TENANT', 'ac-villa'),
+    // The resort's public contact details, used by AcVillaSeeder. Read here, not in the seeder, so they survive config:cache.
+    'site_email' => env('ACVILLA_EMAIL'),
+    'site_phone' => env('ACVILLA_PHONE', '0927 493 1583'),
     'timezone' => 'Asia/Manila',
 
     // Nightly database backups (php artisan platform:backup). Copy this folder off the server as well.

@@ -98,6 +98,7 @@ class NotificationsAndMyBookingsTest extends TestCase
         $this->actingAs($this->owner)->put('/admin/payments/'.Payment::first()->id.'/review', ['decision' => 'approve'])->assertSessionHasNoErrors();
         $this->put("/admin/bookings/{$booking->id}/extend", ['check_out' => $this->day(16)])->assertSessionHasNoErrors();
         $this->post("/admin/bookings/{$booking->id}/payments", ['amount' => 1000, 'method' => 'cash'])->assertSessionHasNoErrors();
+        $this->travelTo($booking->fresh()->check_in->copy()->setTime(15, 0));
         $this->put("/admin/bookings/{$booking->id}/status", ['status' => 'CHECKED_IN'])->assertSessionHasNoErrors();
 
         $this->assertSame(['Guest checked in', 'Payment recorded', 'Stay extended', 'Downpayment received', 'Downpayment receipt uploaded', 'Dates approved', 'New booking request'], $this->bell($this->staff));
